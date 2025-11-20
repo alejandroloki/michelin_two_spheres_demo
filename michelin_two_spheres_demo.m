@@ -46,16 +46,29 @@ function michelin_two_spheres_demo()
     [RHO, Z] = bispherical_to_cyl(TAU, MU, a);
 
     % ---------- 7. 插值到规则网格并画图 ----------
-    %   这里简单一点，直接用 pcolor 看 (rho,z) 上的颜色分布
+    rho_scatter = RHO(:);
+    z_scatter   = Z(:);
+    c_scatter   = C_tau_mu(:);
+
+    % 构造一个规则网格，用 griddata 把散点值插值上去
+    Nrho_grid = 300;
+    Nz_grid   = 300;
+    rho_min = min(rho_scatter); rho_max = max(rho_scatter);
+    z_min   = min(z_scatter);   z_max   = max(z_scatter);
+
+    rhoq = linspace(rho_min, rho_max, Nrho_grid);
+    zq   = linspace(z_min,   z_max,   Nz_grid);
+    [RHOq, Zq] = meshgrid(rhoq, zq);
+
+    C_grid = griddata(rho_scatter, z_scatter, c_scatter, RHOq, Zq, 'natural');
+
+    % 画等高线填色图
     figure;
-    % 为了避免 (rho,z) 不是规则网格带来的问题，可以简单用 scatter:
-    scatter(RHO(:), Z(:), 10, C_tau_mu(:), 'filled');
-    axis equal;
+    contourf(RHOq, Zq, C_grid, 40, 'LineColor', 'none');
+    axis equal tight;
     xlabel('\rho'); ylabel('z');
     title('Concentration field c(\rho,z) from Michelin EPJE (2015)');
     colorbar;
-
-    % 你也可以自己用 griddata 插值到规则网格再 contourf
 end
 
 % =====================================================================
@@ -206,11 +219,21 @@ function C = reconstruct_c(TAU, MU, a, tau_p, tau_m, a_n, b_n, N)
     [n_mu, n_tau] = size(TAU);
     C = zeros(n_mu, n_tau);
 
-    % 对每个 tau 点，可以先算一次所有 c_n(tau)
-    for j = 1:n_tau
-        tau = TAU(1, j);  % 同一列 tau 一样
+    % 由于 MU 每列都相同，先提取 mu_vec 并预计算 Legendre 多项式
+    mu_vec = MU(:, 1);
+    L_mu = zeros(n_mu, N+1);
+    for n = 0:N
+        % legendre(n, mu_vec) 返回 (n+1) × n_mu，第一行是 m=0 的 P_n
+        P = legendre(n, mu_vec);
+        L_mu(:, n+1) = P(1, :).';
+    end
 
-        % 预先算好 c_n(tau)
+    tau_vec = TAU(1, :);  % 每行 tau 相同
+
+    % 对每个 tau 点，先算 cn(tau)，再一次性做矩阵乘
+    for j = 1:n_tau
+        tau = tau_vec(j);
+
         cn = zeros(N+1, 1);
         for n = 0:N
             lambda_n = n + 0.5;
@@ -218,20 +241,7 @@ function C = reconstruct_c(TAU, MU, a, tau_p, tau_m, a_n, b_n, N)
                       b_n(n+1) * exp(-lambda_n*(tau - tau_m));
         end
 
-        % 对 mu 方向，用 Legendre 多项式展开
-        for i = 1:n_mu
-            mu = MU(i, j);
-
-            % 计算 L_n(mu), 使用 MATLAB 内置 legendre
-            Ln = zeros(N+1, 1);
-            for n = 0:N
-                % legendre(n, mu) 返回 (m+1)×1，m=0..n
-                P = legendre(n, mu);
-                Ln(n+1) = P(1);  % m=0
-            end
-
-            C(i, j) = sqrt(cosh(tau) - mu) * sum(cn .* Ln);
-        end
+        C(:, j) = sqrt(cosh(tau) - mu_vec) .* (L_mu * cn);
     end
 end
 
